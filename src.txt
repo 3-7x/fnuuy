@@ -1,5 +1,5 @@
 -- =============================================================================
--- AVATAR COPIER / LYRA — v29.3.0
+-- AVATAR COPIER / LYRA — v29.3.1
 -- CONFIGURATION SECTION
 -- =============================================================================
 local Config = {
@@ -7,6 +7,7 @@ AutoReapply = true,
 MapPersist = true,
 TargetUsername = "", -- Set by the hub; no profile is copied automatically.
 CopyAvatarHD = false,      -- True: Runs Catalog Copy (HD Spoof) + reapply on respawn
+--|YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 CopyAvatar = true,         -- True: Runs Normal Copy (Avatar + Emotes) + reapply on respawn
                            -- If both are false, the hub opens without an automatic target.
 DoorsCameraFix = false,   -- True: Forces classic R6 static face/head behavior in R15 to fix first-person camera bugs
@@ -90,7 +91,6 @@ function Rig.repair(model)
                 end
             end
         end
----- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     end
     -- Connect only across the reached/unreached boundary: no duplicate motor or cycles.
     for _=1,20 do
@@ -609,7 +609,6 @@ function Appearance.handleOf(item)
     return handle and handle:IsA("BasePart") and handle or nil
 end
 -- STASH: the game's own clothing and avatar accessories are never destroyed while another avatar is worn. They are
---|YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 -- taken off the character (kept, unparented) and put back when your own look returns, with whatever the server
 -- changed on them meanwhile (a catalog game's try-on, a team uniform). A destroyed item could not come back: the
 -- server only sends what it changes, so deleting it locally used to leave pieces missing or mixed after Restore.
@@ -1070,6 +1069,7 @@ function Coat.copy(shape, real, anchored)
         copy:SetAttribute("Lyra_VisualFor", shape.Name); copy:SetAttribute("Lyra_Coat", true)
         if copy:IsA("MeshPart") then copy.TextureID = real:IsA("MeshPart") and real.TextureID or "" end
     end)
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local mesh = copy:FindFirstChildWhichIsA("SpecialMesh")
     if mesh and mesh.MeshType == Enum.MeshType.FileMesh then pcall(function() mesh.Scale = mesh.Scale * 1.04 end)
     else pcall(function() copy.Size = copy.Size * 1.04 end) end
@@ -1366,7 +1366,7 @@ function Roots.release(character)
     end
 end
 function Roots.keep(character)
-    if not character or character ~= lp.Character or not character.Parent then return end
+    if not character or character ~= lp.Character or not character.Parent or (Roots.Following and Roots.Following[character]) then return end
     local parts, reshaped = {}, false
     for _, part in ipairs(character:GetDescendants()) do
         if part:IsA("BasePart") then
@@ -1395,15 +1395,71 @@ function Roots.keep(character)
     end
     -- A part the game adds later (a tool in the hand, a piece welded on) takes its place in the order.
     if Roots.Tracked[character] then return end
-    Roots.Tracked[character] = RegisterConnection(character.DescendantAdded:Connect(function(item)
-        if not item:IsA("BasePart") or Roots.Queued[character] or not IsAlive() then return end
+    local connections = {}
+    Roots.Tracked[character] = connections
+    table.insert(connections, RegisterConnection(character.DescendantAdded:Connect(function(item)
+        if not item:IsA("BasePart") or Roots.Queued[character] or Roots.Following[character] or not IsAlive() then return end
         Roots.Queued[character] = true
+--[==[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]==]
         task.defer(function() Roots.Queued[character] = nil; pcall(Roots.keep, character) end)
-    end))
+    end)))
+    -- The moment the game lets the body go: a body joint switched off or taken away, or the character dying.
+    local function loose() if IsAlive() then task.spawn(Roots.follow, character) end end
+    for _, joint in ipairs(character:GetDescendants()) do
+        if joint:IsA("Motor6D") then
+            table.insert(connections, RegisterConnection(joint:GetPropertyChangedSignal("Enabled"):Connect(function()
+                if not joint.Enabled then loose() end
+            end)))
+        end
+    end
+    table.insert(connections, RegisterConnection(character.DescendantRemoving:Connect(function(item)
+        if item:IsA("Motor6D") and character.Parent then loose() end
+    end)))
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    if hum then table.insert(connections, RegisterConnection(hum.Died:Connect(loose))) end
+end
+-- FOLLOWING THE SERVER WHILE THE BODY IS LOOSE: the order above follows Roblox's rule, but a game can weigh its parts
+-- in ways the copier can't see. While the body is let go, the server's movement of each piece names the part it moves
+-- it by (that part's ReceiveAge counts from the last update; the other parts stay at 0). A part the server moves that
+-- isn't the root of its piece on your screen becomes it, so the piece falls as the server makes it. Once the body is
+-- whole again, the order above comes back.
+Roots.Following = setmetatable({}, {__mode = "k"})
+function Roots.whole(character)
+    local hum = character:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health <= 0 then return false end
+    for _, joint in ipairs(character:GetDescendants()) do
+        if joint:IsA("Motor6D") and joint.Part0 and joint.Part1 and joint.Part1.Parent == character and not joint.Enabled then return false end
+    end
+    return true
+end
+function Roots.follow(character)
+    if Roots.Following[character] then Roots.Following[character] = os.clock(); return end
+    Roots.Following[character] = os.clock()
+    local started, noted = os.clock(), false
+    while IsAlive() and character.Parent and character == lp.Character and os.clock() - started < 60 do
+        -- Whole again (a knockout ends): the order above comes back at once, as the body is one piece again.
+        if Roots.whole(character) and os.clock() - Roots.Following[character] > 0.3 then break end
+        for _, part in ipairs(character:GetDescendants()) do
+            if part:IsA("BasePart") and not part.Anchored and not part.Massless then
+                local ok, age, root = pcall(function() return part.ReceiveAge, part.AssemblyRootPart end)
+                if ok and age > 0 and age < 1 and root and root ~= part then
+                    if part:GetAttribute("Lyra_GameRootPriority") == nil then part:SetAttribute("Lyra_GameRootPriority", part.RootPriority) end
+                    pcall(function() part.RootPriority = 127 end)
+                    if not noted and Roots.note then
+                        noted = true
+                        pcall(Roots.note, "Your body was let loose: " .. part.Name .. " is what the server moves, so it now leads its piece instead of " .. root.Name .. ".")
+                    end
+                end
+            end
+        end
+        task.wait(0.1)
+    end
+    Roots.Following[character] = nil
+    if character.Parent and character == lp.Character and IsAlive() then pcall(Roots.keep, character) end
 end
 function Roots.stop()
-    for character, connection in pairs(Roots.Tracked) do
-        pcall(function() connection:Disconnect() end)
+    for character, connections in pairs(Roots.Tracked) do
+        for _, connection in ipairs(connections) do pcall(function() connection:Disconnect() end) end
         if character.Parent then pcall(Roots.release, character) end
     end
     table.clear(Roots.Tracked)
@@ -1553,7 +1609,6 @@ function Appearance.apply(character, sourceModel, options)
                 index = index + 1; local key = source.ClassName .. ":" .. tostring(index)
                 local applied, item, reason = pcall(Appearance.item, source, character, key)
                 if applied and item then
---|YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
                     table.insert(report.Items, {Key = key, Instance = item, Template = source:Clone(), Attempts = 0, Suppressed = false})
                 else table.insert(report.Skipped, source.Name .. (reason and (" (" .. reason .. ")") or "")) end
             end
@@ -1761,7 +1816,6 @@ F.AnimSerial = 0
 -- Restarts Animate so new animation ids play. The swap is smooth: playing tracks fade out while Animate
 -- restarts on the next frame, so the character never stands stiff. The animations are made ready first (usually
 -- they already are, see App.prefetchAnimations). The optional resync repeats the same swap once, so other players
--- @YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 -- load the new animations completely.
 F.restartAnimate = function(ch, resync)
     local animate = ch and ch:FindFirstChild("Animate")
@@ -2097,6 +2151,7 @@ function Tweaks.apply(character, accessory, row)
     local turn = layered and CFrame.new() or CFrame.new(p[1], p[2], p[3]) * CFrame.Angles(math.rad(r[1]), math.rad(r[2]), math.rad(r[3]))
     local fade = row.T or 0
     local function faded(base) return 1 - (1 - base) * (1 - fade) end
+---- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local baseSize = handle:GetAttribute("Lyra_BaseSize")
     if typeof(baseSize) == "Vector3" then handle.Size = Vector3.new(math.max(baseSize.X * size, 0.01), math.max(baseSize.Y * size, 0.01), math.max(baseSize.Z * size, 0.01)) end
     local baseFade = handle:GetAttribute("Lyra_BaseTransparency")
@@ -2444,7 +2499,6 @@ function Visual.salvage(v)
     end
     local function clamp(list,low,high,fallback)
         if type(list)~="table" then return fallback end
---: YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         local out={}
         for i=1,3 do local n=tonumber(list[i]); out[i]=(n and n==n) and math.clamp(n,low,high) or fallback[i] end
         return out
@@ -2622,6 +2676,7 @@ function Visual.unpose(v, force)
         pose[row.Part] = Visual.pack(row.Offset, "CFrame")
     end
     -- An older skin that held a real pose was posed on purpose: its pictures keep it.
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     if real and not force then v.Pose = pose end
     return real and pose or nil, real
 end
@@ -2703,14 +2758,15 @@ function Visual.nodeCount(rows)
     return count
 end
 function Visual.morphPieces(model, links, skip, room, nodes)
-    local rows,left={},{}
+    local rows,left,unions={},{},0
     local joined={}
     local function join(a,b) joined[a]=joined[a] or {}; table.insert(joined[a],b) end
     for _,link in ipairs(links) do join(link.A,link.B); join(link.B,link.A) end
-    -- What the copier put on your character is not the game's.
+    -- What the copier put on your character is not the game's. Only the piece and what holds it up to the body part
+    -- count: a body part carries the copier's marks once a skin is on, and the game's pieces on it are still the game's.
     local function ours(item)
         local cursor=item
-        while cursor and cursor~=model do
+        while cursor and cursor~=model and not Appearance.isBody(cursor,model) do
             if cursor.Name:find("^Lyra") then return true end
             for name in pairs(cursor:GetAttributes()) do
                 if name:sub(1,4)=="Lyra" or name:sub(1,6)=="Copier" then return true end
@@ -2767,11 +2823,15 @@ function Visual.morphPieces(model, links, skip, room, nodes)
                         end
                     end
                     table.insert(rows,{Name=name,Type="Unknown",Handle=handle,Mount={Body=body.Name,Offset=Visual.pack(offset,"CFrame")}})
-                else table.insert(left,name) end
+                else
+                    table.insert(left,name)
+                    -- A union's shape lives only in the game (a script can't read or rebuild it).
+                    if part:IsA("PartOperation") then unions=unions+1 end
+                end
             end
         end
     end
-    return rows,left
+    return rows,left,unions
 end
 -- ids: the description's catalog ids (see Visual.descIds), for items that carry none. morphs: also save the game's morph
 -- pieces (see GAME MORPHS).
@@ -2842,9 +2902,9 @@ function Visual.capture(character, animations, source, ids, morphs)
         local nodes=0
         for _,row in pairs(v.Body) do nodes=nodes+1+Visual.nodeCount(row.Nodes) end
         for _,row in ipairs(v.Accessories) do nodes=nodes+1+Visual.nodeCount(row.Handle.Nodes) end
-        local pieces,left=Visual.morphPieces(model,links,skip,150-#v.Accessories,nodes)
+        local pieces,left,unions=Visual.morphPieces(model,links,skip,150-#v.Accessories,nodes)
         for _,row in ipairs(pieces) do table.insert(v.Accessories,row) end
-        Visual.LastMorph={Saved=#pieces,Left=left}
+        Visual.LastMorph={Saved=#pieces,Left=left,Unions=unions}
     end
     for _,name in ipairs({"BodyDepthScale","BodyHeightScale","BodyWidthScale","HeadScale","BodyProportionScale","BodyTypeScale"}) do
         local value=hum:FindFirstChild(name); if value and value:IsA("NumberValue") then v.Scales[name]=value.Value end
@@ -2867,6 +2927,15 @@ function Visual.capture(character, animations, source, ids, morphs)
     -- A piece out of range is repaired or left out, so the skin saved is one the next start can read (see SALVAGED
     -- SKINS); a skin nothing can save still says why.
     return Visual.salvage(v) or Visual.validate(v),skipped,pose
+end
+-- Whether a skin carries a game's morph (see GAME MORPHS): pieces built by the copier, mounted on a body part, with no
+-- catalog item behind them. A game's own outfit menu only takes catalog items.
+function Visual.hasMorph(data)
+    local v=type(data)=="table" and data.Visual
+    for _,row in ipairs(type(v)=="table" and type(v.Accessories)=="table" and v.Accessories or {}) do
+        if type(row)=="table" and row.Mount~=nil and row.AttachmentPoint==nil and not tonumber(row.AssetId) then return true end
+    end
+    return false
 end
 function Visual.legacy(raw)
     assert(type(raw)=="table" and (type(raw.MembrosCorpo)=="table" or type(raw.MembrosCustom)=="table"),"Old JSON not recognized.")
@@ -3063,7 +3132,6 @@ function Visual.overlay(model,v)
     for name,id in pairs(v.Clothes or {}) do
         local item=Instance.new(name=="Graphic" and "ShirtGraphic" or name)
         item[name=="Graphic" and "Graphic" or name.."Template"]=id; item.Parent=model
---|YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     end
     if next(v.Colors or {}) then
         local colors=Instance.new("BodyColors")
@@ -3157,6 +3225,7 @@ function Visual.model(data,desc,rig,rebuild)
     local model=API.model(desc,rig)
     -- A skin is a whole look on any rig: the avatar items on your character come off under it (see Appearance.apply),
     -- also when it had to be rebuilt for this rig. An R15 skin worn on an R6 body kept your own hair on: only items
+--|YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     -- recognised by name came off, and a hair the game put on (or one fetched under another name) stayed.
     if data.Visual then model:SetAttribute("Lyra_VisualSnapshot",true) end
     if visual then
@@ -3854,6 +3923,7 @@ function Store.normalize(list, limit)
 end
 -- Roblox Shop favorites: catalog items and bundles starred in the shop.
 function Store.shopFavorites(list)
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local rows, seen = {}, {}
     if type(list) ~= "table" then return rows end
     for _, row in ipairs(list) do
@@ -3871,7 +3941,6 @@ end
 -- Saved emote sets: a name and up to 8 emotes with their wheel slots (see EMOTE SETS).
 function Store.emoteSets(list)
     local rows, seen = {}, {}
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
     if type(list) ~= "table" then return rows end
     for _, row in ipairs(list) do
         if #rows >= 20 then break end
@@ -4281,7 +4350,6 @@ end
 function Lang.load(choice)
     local code = choice == "auto" and Lang.detect() or choice
     if not table.find(Lang.Codes, code) then code = "en" end
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
     Lang.Code = code
     Lang.Exact, Lang.Patterns, Lang.Fragments = {}, {}, {}
     if code == "en" or type(Lang.Data) ~= "string" then return end
@@ -4464,6 +4532,7 @@ end
 function Logs.about()
     local rows = {}
     local function put(name, value) table.insert(rows, {name, value}) end
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local dev = rawget(_G, "LyraDevBuild")
     put("Version", tostring(Logs.Version or "?") .. (type(dev) == "string" and (" (dev " .. dev .. ")") or ""))
     put("Started", os.date("%Y-%m-%d %H:%M:%S", Logs.Started) .. " (player's time) | " .. os.date("!%Y-%m-%d %H:%M:%S", Logs.Started) .. " UTC")
@@ -4633,6 +4702,7 @@ function App.devNote(text)
     if type(rawget(_G, "LyraDevBuild")) ~= "string" then return end
     if App.alive() and App.ToastSink then pcall(App.ToastSink, {Title = "Dev", Text = tostring(text), Kind = "info", Duration = 9}) end
 end
+Roots.note = App.devNote
 function App.persist()
     local ok, err = Store.save(); if not ok then App.report(err, "warning") end
     -- The lite version's own small file follows every save (see LITE VERSION).
@@ -4784,6 +4854,7 @@ function App.captureInitial(char, force)
         App.Initial = {Name = "Initial appearance", Original = true, Animations = {}, Placeholder = true}
         if not App.Current then App.Current = App.Initial end
         return true
+--- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     end
     local snapshot = {Data = data, Name = "Initial appearance", Original = true, Animations = hum and App.captureAnimations(char) or {}}
     -- Your own avatar keeps the item adjustments you made on it (see SAVED ADJUSTMENTS).
@@ -4873,7 +4944,6 @@ function App.adoptCarry()
     S.TouchedChar = char; S.appliedChar = char; S.fvOn = not App.Current.Original
     if type(carry.Stash) == "table" then Appearance.Stash[char] = carry.Stash end
     if type(carry.Parts) == "table" then
---: YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         Appearance.TouchedFor[char] = true
         for _, part in ipairs(carry.Parts) do if typeof(part) == "Instance" then Appearance.TouchedParts[part] = true end end
     end
@@ -5236,6 +5306,7 @@ App.AnimFields = {"ClimbAnimation", "FallAnimation", "IdleAnimation", "JumpAnima
 -- they are ready, a few seconds at most.
 function App.prefetchAnimations(char, snapshot, desc)
     local handle = {Done = false}
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local ids, packs = {}, {}
     local data = type(snapshot.Data) == "table" and snapshot.Data or {}
     -- Animations Animate already holds are not fetched: they are on the character now. A shop or Customize change keeps
@@ -5442,7 +5513,6 @@ function App.packRows(desc)
     end
     return rows
 end
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 -- A saved skin's animations: the ones its Animate had when it was saved, with the animation pack its own items include
 -- (the one the shop's Wearing list shows) taking over the states that pack covers. A skin saved in a game that keeps
 -- Roblox's default animations used to lose its pack, and showed the defaults or an earlier avatar's animations.
@@ -6046,7 +6116,6 @@ function Cloak.update()
         elseif item:IsA("BasePart") and item:GetAttribute("Lyra_VisualFor") then
             Cloak.fadeAll(item, factors[tostring(item:GetAttribute("Lyra_VisualFor"))] or body)
         end
---|YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     end
 end
 function Cloak.schedule()
@@ -6057,6 +6126,7 @@ end
 function Cloak.changed(row)
     local value = row.Part.Transparency
     if row.Pending and math.abs(value - row.Pending) < 1e-4 then row.Pending = nil; return end
+-- v=YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     row.Pending = nil
     -- The copier's own mark on a limb drawn by a local copy.
     if row.Covered and isMask(value) then return end
@@ -6677,6 +6747,7 @@ function App.applyLocal(snapshot, mode, readyChar, inPlace)
         if source ~= desc then pcall(function() source:Destroy() end) end
         if not made then error(model, 0) end
         -- The game already put its own accessories on; only body, clothing and colours are rebuilt.
+-- v=YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         if snapshot.GameLook then for _, item in ipairs(model:GetChildren()) do if item:IsA("Accessory") then item:Destroy() end end end
         local copied, copy = pcall(function() return model:Clone() end)
         if copied and copy then
@@ -7017,7 +7088,6 @@ function CAC.wait(wanted, before, timeout, failed)
         task.wait(0.2)
     end
     return lastKey and "partial" or nil
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 end
 -- Puts a snapshot on through the game. Falls back to applying it on your screen when the game does not take it.
 function App.serverWear(requested, mode, readyChar)
@@ -7060,7 +7130,6 @@ function App.serverWear(requested, mode, readyChar)
         -- Sent on its own thread: a game that never answers cannot leave the copier waiting. What counts is what the
         -- game then puts on your character.
         local remote, refused = CAC.remote(), false
--- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         task.spawn(function()
             local sent = pcall(function()
                 remote:InvokeServer({Properties = props, Action = "CreateAndWearHumanoidDescription", RigType = rig})
@@ -7133,6 +7202,7 @@ function App.autoR15(snapshot, mode, char)
     if type(snapshot) ~= "table" or snapshot.Original or not App.wantsR15(snapshot.Data) then return end
     if Store.Settings.VisualRig ~= "R15" then return end
     if not char or F.getTrueRigType(char) ~= Enum.HumanoidRigType.R6 then return end
+--- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     -- Nothing of the copier may stay on the R6 body under the drawn avatar: it gets its own look back first, and the
     -- timeline is left as it was (the avatar worn until now stays the one Undo goes back to).
     if S.TouchedChar == char and App.Initial then
@@ -7160,12 +7230,16 @@ end
 function App.applySnapshot(snapshot, mode, readyChar, inPlace)
     -- The item adjustments kept for this avatar go on with it (see SAVED ADJUSTMENTS).
     Tweaks.attach(snapshot)
-    if not inPlace and not CAC.handles(mode, inPlace) then pcall(App.autoR15, snapshot, mode, readyChar or lp.Character) end
+    -- A skin with a game's morph through Catalog Avatar Creator's outfit menu came out as a plain blocky body: the
+    -- game only puts catalog items on, and the morph's pieces are not. It goes on on your screen instead, whole.
+    local morph = CAC.handles(mode, inPlace) and not snapshot.Original and Visual.hasMorph(snapshot.Data)
+    if not inPlace and (morph or not CAC.handles(mode, inPlace)) then pcall(App.autoR15, snapshot, mode, readyChar or lp.Character) end
     local ok
-    if CAC.handles(mode, inPlace) then
+    if CAC.handles(mode, inPlace) and not morph then
         ok = App.serverWear(snapshot, mode, readyChar)
         pcall(Logs.wear, snapshot, mode, ok, "see the messages around this line", " (Catalog Avatar Creator outfit menu)")
     else ok = App.applyLocal(snapshot, mode, readyChar, inPlace) end
+    if ok and morph and mode == "apply" then App.report("This skin has a game's morph, which this game's outfit menu can't put on, so it is put on for you only.", "info") end
     -- The avatar is on: your character shows again (see COVER).
     if ok then Cover.finish(readyChar or lp.Character) end
     if ok then pcall(App.noteMenuLook, snapshot, mode) end
@@ -7767,6 +7841,7 @@ function Catalog.worn()
             if not onWheel or onWheel[name] then
                 for _, value in ipairs(type(ids) == "table" and ids or {}) do local id = Codec.id(value); if id then set[id] = {Emote = true} end end
             end
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         end
     end
     Catalog.WornFor = snapshot; Catalog.WornSet = set; Catalog.WornSetKey = Store.Settings.EmoteSet
@@ -7923,7 +7998,6 @@ function Catalog.edit(items, remove, context)
         local top = 0
         for _, row in ipairs(accessories) do if row.IsLayered and type(row.Order) == "number" and row.Order > top then top = row.Order end end
         for _, item in ipairs(items) do
--- @YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
             local before = #accessories
             for i = #accessories, 1, -1 do if accessories[i].AssetId == item.Id then table.remove(accessories, i) end end
             if remove then
@@ -8526,7 +8600,6 @@ function Looks.readData(raw)
 end
 -- PACKS: several saved skins shared in one code (Saved Skins > Select). Importing it adds every skin.
 Looks.PackMax = 20
--- @YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 function Looks.packPacket(rows)
     local skins = {}
     for _, row in ipairs(rows) do table.insert(skins, {Name = row.Name, Data = row.Data}) end
@@ -8684,6 +8757,7 @@ function Chat.fetch()
     local ids = Chat.ordered()
     for i = 1, #ids - 150 do Chat.Messages[ids[i].Id] = nil; changed = true end
     return changed or first
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 end
 function Chat.ordered()
     local list = {}
@@ -8952,7 +9026,6 @@ function Auto.onRespawn(char)
     Auto.Pending = nil
     task.spawn(function()
         local ok, err = pcall(function()
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
             local deadline = os.clock() + 15
             while not pending.Done and os.clock() < deadline and App.alive() do task.wait(0.1) end
             local visualOnly = Overlay.visualOnly()
@@ -9210,6 +9283,7 @@ end
 function App.rearm(char)
     if not char or not char.Parent or Overlay.visualOnly() or not Appearance.TouchedFor[char] or not App.Current or App.Current.Original then return false end
     local hum = char:FindFirstChildOfClass("Humanoid")
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     if not hum or hum.Health <= 0 then return false end
     -- Its body parts are still the ones the copier reshaped (a game that rebuilt the body replaced them).
     if not Appearance.carries(char) then return false end
@@ -9559,7 +9633,6 @@ end
 -- really happened there instead of from guesses:
 --   the character's whole tree (parts with sizes and places, accessories with attachments, welds and meshes, joints,
 --   scripts by name, attributes), the Humanoid with its scale values and state, the game's description, Animate and
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 --   the animations playing; your own avatar for comparison; the copier's state (what it wears, what it set aside and
 --   why, sizes, the drawn avatar and how it follows); the nearest other players' characters; the copier's log.
 -- A capture on the Debug page follows one subject (or all of them) from the moment you start it until you stop it (see
@@ -9604,6 +9677,7 @@ Debug.Props = {
     {"SpecialMesh", {"MeshId", "TextureId", "MeshType", "Scale", "Offset"}},
     {"Attachment", {"CFrame"}},
     {"JointInstance", {"Part0", "Part1", "C0", "C1", "Enabled"}},
+--[[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]]
     {"Motor6D", {"Transform"}},
     {"WeldConstraint", {"Part0", "Part1", "Enabled"}},
     {"Constraint", {"Attachment0", "Attachment1", "Enabled"}},
@@ -10189,7 +10263,6 @@ function Debug.start(subject)
             if item:IsA("Animator") then watchAnimator(item, char)
             elseif item:IsA("Animation") and item:IsDescendantOf(char:FindFirstChild("Animate") or item) then
                 watchProperty(item, char, "AnimationId", "animate")
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
             end
         end
         if want.Movement and item:IsA("Humanoid") then
@@ -10285,6 +10358,7 @@ function Debug.start(subject)
         Debug.Timers[session.Timer] = true
     end
     if want.Other then
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         Debug.logHold(true); session.HoldsLog = true
         session.LogFrom = #App.Log.Lines + 1
         local settings = {}
@@ -10801,7 +10875,6 @@ function Toast:Notify(spec)
     -- A featured toast is wider, with a larger picture badge and a stronger accent.
     local featured = spec.Featured == true
     local parentWidth = self.Options.Parent.AbsoluteSize.X
----- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     local wanted = featured and self.Width + 56 or self.Width
     local width = parentWidth > 0 and math.min(wanted, parentWidth - self.Margin * 2) or wanted
     self.Container.Size = UDim2.new(0, math.min(self.Width, width), 1, -(self.Margin * 2 + self.Lift))
@@ -10883,6 +10956,7 @@ function Toast:Notify(spec)
     function handle:Dismiss()
         if handle.Closed then return end
         handle.Closed = true
+--|YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         for i, item in ipairs(notifier.Active) do if item == handle then table.remove(notifier.Active, i); break end end
         if notifier:_reduced() then holder:Destroy(); return end
         notifier:_tween(card, {GroupTransparency = 1, Position = UDim2.fromOffset(24, 0)}, 0.2)
@@ -15463,7 +15537,6 @@ function UI.icon(parent, name, position, color)
             Size = UDim2.fromOffset(math.sqrt(dx*dx+dy*dy), 1.8), Rotation = math.deg(math.atan2(dy, dx)), BackgroundColor3 = color, BorderSizePixel = 0}, root)
         UI.round(item, 2)
     end
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     local function box(x, y, w, h, radius, filled)
         local item = UI.new("Frame", {Position = UDim2.fromOffset(x,y), Size = UDim2.fromOffset(w,h), BackgroundColor3 = color, BackgroundTransparency = filled and 0 or 1, BorderSizePixel = 0}, root)
         UI.round(item, radius or 3); if not filled then UI.stroke(item, 0, color) end
@@ -15579,6 +15652,7 @@ end
 -- SEGMENTS: tabs inside one bar where the one in use sits on a sliding highlight (My skins / Community, the Community
 -- sorts, Favorites / Recent, the shop's views). specs = {{Key, Label, Icon}, ...}; get() returns the key in use and
 -- pick(key) is called on a tap. refresh() moves the highlight (call it whenever the key changes).
+--: YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 function UI.segments(parent, specs, get, pick, height)
     local count = #specs
     local track = UI.new("Frame", {Size = UDim2.new(1, 0, 0, height or 44), BackgroundColor3 = UI.C.Base, BackgroundTransparency = 0.3, BorderSizePixel = 0}, parent)
@@ -15885,7 +15959,7 @@ end
 -- status line under it. A medium window turns the sidebar into a rail of icons (their names show on hover); a narrow
 -- one into a drawer opened with the menu button.
 -- =============================================================================
-UI.Version="v29.3.0"
+UI.Version="v29.3.1"
 Logs.Version=UI.Version
 UI.TabInfo={
     Home={Icon="house",Label="Home",About="Your hub at a glance"},
@@ -16136,7 +16210,6 @@ function UI.ring(item,label)
     end
     task.delay(4,function()
         if UI.Ring~=ring then return end
---YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         UI.tween(edge,{Transparency=1},0.3); UI.tween(root,{BackgroundTransparency=1},0.3); UI.tween(tag,{BackgroundTransparency=1,TextTransparency=1},0.3)
         task.delay(0.32,function()
             if UI.Ring==ring then UI.Ring=nil end
@@ -16417,6 +16490,7 @@ function UI.openFind(text)
     UI.FindScale.Scale=0.94; UI.tween(UI.FindScale,{Scale=1},0.32,Enum.EasingStyle.Back)
     UI.FindPanel.Position=UDim2.new(0.5,0,0,48); UI.tween(UI.FindPanel,{Position=UDim2.new(0.5,0,0,64)},0.3)
     task.defer(function() if UI.FindOpen and App.alive() then pcall(function() UI.FindBox:CaptureFocus() end) end end)
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 end
 function UI.closeFind(instant)
     if not UI.FindOpen then return end
@@ -16464,7 +16538,6 @@ function UI.iconButton(parent,icon,callback,size)
     return entry
 end
 -- Copies the Discord invite. Without clipboard access the Creator page shows the link to copy by hand.
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 function UI.copyInvite()
     local copy=type(setclipboard)=="function" and setclipboard or type(toclipboard)=="function" and toclipboard or nil
     if copy and pcall(copy,App.Creator.Discord) then
@@ -16997,6 +17070,7 @@ function UI.buildResizeGrip()
         local w,h=Store.Settings.WindowW,Store.Settings.WindowH
         UI.SizeBadge.Text=tostring(math.floor(w)).." × "..tostring(math.floor(h))
         local corner=UI.Main.AbsolutePosition+UI.Main.AbsoluteSize-UI.Surface.AbsolutePosition
+--YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         UI.SizeBadge.Position=UDim2.fromOffset(corner.X-4,corner.Y-40)
         UI.tween(UI.SizeBadge,{BackgroundTransparency=visible and 0.08 or 1,TextTransparency=visible and 0 or 1},visible and 0.12 or 0.4)
         UI.tween(badgeStroke,{Transparency=visible and 0.35 or 1},visible and 0.12 or 0.4)
@@ -17173,7 +17247,6 @@ function UI.setVisible(value)
     UI.tween(UI.Main,{Position=spot(point)},time,Enum.EasingStyle.Quint,Enum.EasingDirection.InOut)
     UI.tween(UI.WindowScale,{Scale=scale*UI.FlightScale},time,Enum.EasingStyle.Quint,Enum.EasingDirection.InOut)
     later(time,function() UI.Main.Visible=false end)
--- @YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     UI.effects(true)
 end
 function UI.selectTab(name)
@@ -17192,6 +17265,7 @@ function UI.selectTab(name)
     for key,page in pairs(UI.Pages) do page.Visible=key==name end
     -- The item in use: its name and icon light up while the highlight glides to it.
     for key,button in pairs(UI.NavButtons) do
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         local on=key==name
         if on then button.Root.BackgroundTransparency=1 end
         UI.tween(button.Label,{TextColor3=on and UI.C.Text or UI.C.Muted},0.2)
@@ -17226,7 +17300,12 @@ end
 -- =============================================================================
 -- What's new. Kind: new, better or fixed. Title: a few words in bold, Text: the change in one sentence.
 -- Target: the anchor the "Show me" button spotlights (see ANCHORS).
-UI.News={Version="v29.3.0",Items={
+UI.News={Version="v29.3.1",Items={
+    {Key="plusgrid2931",Kind="fixed",Title="Plus badge on whole-body cards",Text="The Roblox Plus badge no longer shows under your whole-body card in the Players page's grid: as on Roblox, it shows where your round picture is, in the list and on your profile page.",Target="setting:PlusBadge"},
+    {Key="knockvisual2931",Kind="fixed",Title="Falling with visual-only on",Text="With visual-only on, a knockout or a death in games like Da Hood no longer leaves the drawn avatar where you fell or floating above the ground: it lies on your body and goes where the body goes, down a ramp included.",Target="Looks"},
+    {Key="morphsave2931",Kind="fixed",Title="Saving a morph while wearing a skin",Text="Saving a skin while you wear one no longer says no morph pieces were found: the game's pieces on your body are saved again. When a morph is made of unions, the skin now says why those pieces can't be kept.",Target="setting:SaveMorphs"},
+    {Key="fall2931",Kind="fixed",Title="Falling when knocked out or dead",Text="With the avatar on your character (visual-only off), a knockout or a death in games like Da Hood no longer leaves you standing still, or hanging in the air after a jump: the body falls the way the game makes it.",Target="Looks"},
+    {Key="cacmorph2931",Kind="fixed",Title="Morph skins in Catalog Avatar Creator",Text="A skin with a game's morph no longer comes out as a plain blocky body in Catalog Avatar Creator: the game's outfit menu can't put a morph on, so the skin goes on whole, on your screen only.",Target="setting:SaveMorphs"},
     {Key="plus293",Kind="new",Title="Roblox Plus badge",Text="Turn it on in Settings > Name and badge: Roblox Plus's icon shows after your name in the Roblox menu and in front of it in the leaderboard, on your screen.",Target="setting:PlusBadge"},
     {Key="frames293",Kind="new",Title="Avatar frames",Text="Pick one in Settings > Avatar frame: Roblox's own profile frames, found on the players in your server, go around your picture in the Roblox menu.",Target="card:Avatar frame"},
     {Key="morphs293",Kind="new",Title="Save game morphs (beta)",Text="Turn it on in Settings > Advanced, wear a game's morph and save a skin in My skins: the morph's pieces are saved with it, so you can wear it in other games.",Target="setting:SaveMorphs"},
@@ -17918,7 +17997,6 @@ function UI.loading(value,message)
     UI.LoadBar.Visible=value
     if message then UI.PreviewHint.Text=message end
     UI.LoadGeneration=(UI.LoadGeneration or 0)+1; local generation=UI.LoadGeneration
--- @YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     if value and not Store.Settings.ReducedMotion and not Store.Settings.LowEffects then
         task.spawn(function()
             while App.alive() and generation==UI.LoadGeneration and UI.LoadBar.Visible do
@@ -18005,6 +18083,7 @@ function UI.searchUsers(text)
         end
     end
     UI.SuggestCache[key]=list
+--[==[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]==]
     return list
 end
 function UI.suggestUsers(raw)
@@ -18421,7 +18500,6 @@ function UI.buildPlayers()
     UI.PlayerList=UI.new("Frame",{LayoutOrder=4,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y,BackgroundTransparency=1},page); UI.stack(UI.PlayerList,6)
     UI.connect(box:GetPropertyChangedSignal("Text"),function() UI.scheduleList("players") end)
     UI.connect(Players.PlayerAdded,function() if UI.Tab=="Players" then UI.scheduleList("players") end end)
---YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     UI.connect(Players.PlayerRemoving,function() if UI.Tab=="Players" then task.defer(function() if App.alive() then UI.scheduleList("players") end end) end end)
 end
 -- AVATAR ON A PLAYER (see AVATARS ON OTHER PLAYERS): a player, an avatar (the one you wear or a saved skin), or a
@@ -18474,6 +18552,7 @@ function UI.buildDressCard(page)
             if not ok then App.report(UI.errorText(snapshot),"warning"); return end
             if not player.Parent then return end
             Overlay.dressPlayer(player,snapshot)
+--[==[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]==]
             App.report(player.DisplayName.." wears "..tostring(snapshot.Name or "the avatar").." on your screen.","success")
             UI.refreshDressCard()
         end)
@@ -18574,6 +18653,9 @@ function UI.captureLook(model, key, name)
         else App.report((key and "Skin updated" or "Skin saved") .. " using " .. method .. ".", "success") end
         if morph and #morph.Left > 0 then
             App.report("Morph pieces left out: " .. table.concat(morph.Left, ", ", 1, math.min(#morph.Left, 3)) .. (#morph.Left > 3 and "…" or "") .. ".", "warning")
+            if (morph.Unions or 0) > 0 then
+                App.report(morph.Unions .. " of the " .. #morph.Left .. " pieces left out are unions: their shape is kept by the game and Roblox doesn't let a script read or rebuild it, so they can't be saved in a skin.", "info")
+            end
         end
         if pose then UI.offerPose(row.Key, pose, wornNow, poseRig) end
     end)
@@ -18953,6 +19035,7 @@ end
 -- A chip of a folder row. user: label is a folder's name (the player's own words, never translated).
 function UI.folderChip(parent, key, order, label, user, selected, callback)
     local chip = UI.new("TextButton", {LayoutOrder = order, Size = UDim2.fromOffset(0, 30), AutomaticSize = Enum.AutomaticSize.X, Text = user and "" or label,
+---- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         Font = UI.Font.Bold, TextSize = UI.size(11), AutoButtonColor = false, BorderSizePixel = 0}, parent)
     if user then chip.Text = label end
     UI.round(chip, 15); UI.new("UIPadding", {PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12)}, chip)
@@ -19037,7 +19120,6 @@ function UI.deleteLookFolder(name)
     local count = UI.folderCount(name)
     UI.confirm("Delete folder?", count == 0 and ("The folder '" .. name .. "' will be removed.")
         or ("The folder '" .. name .. "' will be removed. Its skins stay in My skins (" .. tostring(count) .. ")."), function()
---YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         local index = table.find(Store.LookFolders, name)
         if index then table.remove(Store.LookFolders, index) end
         for _, row in ipairs(Store.Looks) do if row.Folder == name then row.Folder = nil end end
@@ -19507,6 +19589,7 @@ function UI.badgePill(parent, style)
     UI.new("UIPadding", {PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 8)}, pill)
     UI.new("UIListLayout", {FillDirection = Enum.FillDirection.Horizontal, VerticalAlignment = Enum.VerticalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4)}, pill)
     UI.smallIcon(pill, style.Icon, 13, color).LayoutOrder = 1
+-- @YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local label = UI.text(pill, style.Text, 9, color, true)
     label.LayoutOrder = 2; label.Size = UDim2.fromOffset(0, 20); label.AutomaticSize = Enum.AutomaticSize.X; label.TextTruncate = Enum.TextTruncate.None
     return pill
@@ -19694,7 +19777,6 @@ function UI.verifyCard(status)
     if status.State == "pending" then
         UI.paragraph(card, "Request sent. The owner will review it soon.", 11, UI.C.Muted, false, 2)
         return
----- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     end
     UI.paragraph(card, "Verified creators get a mark on their skins and a highlighted name in the chat.", 11, UI.C.Muted, false, 2)
     local function bar(order, label, value, goal)
@@ -20444,7 +20526,6 @@ function UI.renderIdeas(force)
             if kind then
                 shown=shown+1
                 local item={Id=row.Id,Name=info and info.Name or ("Item "..tostring(row.Id)),Kind=kind,
----- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
                     Caption=who and kind.Label or (kind.Label.."  ·  "..(row.Count==1 and "1 player here" or (tostring(row.Count).." players here")))}
                 UI.catalogCard(item,shown,UI.CatalogIdeasGrid,"catalogIdeas")
             end
@@ -20531,6 +20612,7 @@ function UI.renderEmoteSets()
             if using then return end
             EmoteSets.use(set); UI.renderEmoteSets(); UI.refreshCatalog()
             App.report("Emote set on your wheel: "..set.Name..".","success")
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         end,using and "check" or nil,"emoteSets")
         use.Root.Size=UDim2.fromOffset(96,38); use.Root.Position=UDim2.new(1,-(96+6+40+12),0.5,-19)
         if using then UI.setSelected(use,true) end
@@ -20792,7 +20874,6 @@ function UI.renderCustomizeItems()
     end
     -- An item whose name matches a worn catalog item gets its picture.
     task.spawn(function()
---YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         for id,slot in pairs(Catalog.worn()) do
             if slot.Accessory then
                 local info=Catalog.info(id); local picture=info and pictures[info.Name]
@@ -20825,6 +20906,7 @@ function UI.tweakEditor(row,order,sub)
         end
         control("Size",function() return tweak.S or 1 end,function(v) tweak.S=v end,0.05,Tweaks.Limits.SizeMin,Tweaks.Limits.SizeMax,percent)
     else
+--: YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         index=index+1; UI.paragraph(panel,"Layered clothing is fitted to the body, so it can only fade.",11,UI.C.Muted,false,index)
     end
     control("Fade",function() return tweak.T or 0 end,function(v) tweak.T=v end,0.1,0,1,percent)
@@ -21547,7 +21629,6 @@ function UI.buildAuto()
     add(UI.choice(page,"Which avatar to apply","The chosen avatar, the last one you wore, a random favorite or the cycle's current one. An avatar set for this game always wins.","LoadSource"))
     order=order+1; UI.entryCard(page,order,"Chosen avatar","Used when \"Avatar to load\" is Chosen avatar. Preview a profile or saved skin, then tap Preview.",
         function() return Store.Auto.Chosen end,function(entry) Store.Auto.Chosen=entry end)
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     local place=tostring(game.PlaceId)
     order=order+1; UI.entryCard(page,order,"This game only","Overrides the avatar to load whenever you play this experience (place "..place..").",
         function() return Store.Auto.Games[place] end,function(entry) Store.Auto.Games[place]=entry end)
@@ -21582,6 +21663,7 @@ function UI.buildAuto()
     end); reset.Root.Position=UDim2.new(0.72,0,0,0); reset.Root.Size=UDim2.new(0.28,0,1,0)
 
     add(UI.section(page,"Cycle list","Up to 50 profiles or saved skins. Drag the number or picture to reorder; tap Wear to jump to one now."))
+--|YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local tools=add(UI.new("Frame",{Size=UDim2.new(1,0,0,92),BackgroundTransparency=1},page))
     local function added(entry,missing)
         if not entry then App.report(missing,"warning"); return end
@@ -22089,6 +22171,7 @@ function UI.timelineThumb(frame,snapshot)
         UI.new("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Image="rbxthumb://type=AvatarHeadShot&id="..tostring(lp.UserId).."&w=150&h=150"},frame)
     elseif snapshot.Change then
         UI.new("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,ScaleType=Enum.ScaleType.Fit,Image=UI.catalogThumb({Id=snapshot.Change.Id,Bundle=snapshot.Change.Bundle})},frame)
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     elseif snapshot.LookKey and Looks.find(snapshot.LookKey) then UI.lookThumb(frame,snapshot.LookKey)
     elseif snapshot.Id or snapshot.ThumbId then
         UI.new("ImageLabel",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,Image="rbxthumb://type=AvatarHeadShot&id="..tostring(snapshot.Id or snapshot.ThumbId).."&w=150&h=150"},frame)
@@ -22111,7 +22194,6 @@ function UI.renderTimeline()
     end
     for index,snapshot in ipairs(items) do
         local current=snapshot==App.Current
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         local tile=UI.new("TextButton",{LayoutOrder=index,Size=UDim2.fromOffset(58,64),BackgroundTransparency=1,Text="",AutoButtonColor=false,BorderSizePixel=0},UI.TimelineStrip)
         local frame=UI.new("Frame",{Position=UDim2.fromOffset(7,0),Size=UDim2.fromOffset(44,44),BackgroundColor3=UI.C.Raised,BorderSizePixel=0,ClipsDescendants=true},tile); UI.round(frame,12)
         UI.stroke(frame,current and 0 or 0.6,current and UI.C.Accent or UI.C.Line).Thickness=current and 2 or 1
@@ -22809,7 +22891,6 @@ function UI.ownedText()
     if not usable(text) then
         pcall(function() text=require(game:GetService("CorePackages").Workspace.Packages.RobloxTranslator):FormatByKey(key) end)
     end
--- v=YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     UI.OwnedText=usable(text) and text or "Owned"
     return UI.OwnedText
 end
@@ -22851,6 +22932,7 @@ end
 function UI.ownedHide(state,item)
     if state.Hidden[item]==nil then state.Hidden[item]=item.Visible end
     if item.Visible then item.Visible=false end
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 end
 -- A property as shown: Roblox's newer menus set many of them through styles, which reading the property misses.
 function UI.styled(item,prop)
@@ -23041,13 +23123,13 @@ function UI.markOwned(states,container,listPage,own)
         if not hidden then UI.ownedWrite(state,total,"0") end
     end
     for item in pairs(state.Buttons) do
--- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         if item.Parent and item:IsDescendantOf(container) then UI.ownedButton(state,item,not listPage and owned or nil,container) end
     end
 end
 UI.InspectSerial=0
 -- who: a script user whose synced skin the panel shows (see THEIR PANEL). Their items keep Roblox's prices and Buy
 -- button: the owned marks are only for your own panel.
+--: YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 function UI.trackInspect(attempt,wanted,who,name)
     UI.InspectSerial=UI.InspectSerial+1; local serial=UI.InspectSerial
     attempt=attempt or 1; wanted=wanted or {}
@@ -23751,7 +23833,6 @@ end
 -- saved.
 function UI.addFrame(id,name,quiet)
     id=Codec.id(id)
---|YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     if not id then return nil end
     local frames=UI.Frames
     local row=frames.ById[id]
@@ -24088,6 +24169,7 @@ function UI.dumpTargets()
             if not cursor.Parent or cursor.Parent:IsA("LayerCollector") or (page and page:IsDescendantOf(cursor.Parent)) then break end
             cursor=cursor.Parent
         end
+---- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         table.insert(targets,{"ProfilePage",cursor})
     end
     local list=core:FindFirstChild("PlayerList")
@@ -24341,7 +24423,6 @@ Cmds.add({Name = "skinplayer", Aliases = {"dressplayer"}, Args = "<player> <skin
                 assert(found, "No saved skin is called \"" .. rest .. "\".")
                 source = found.Key
             end
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         end
         task.spawn(function()
             local ok, snapshot = pcall(Overlay.otherSnapshot, source, username)
@@ -24524,6 +24605,7 @@ function UI.toggleCmds()
     -- A keyboard is focused at once; on a phone the on-screen keyboard waits for a tap in the bar.
     if UIS.KeyboardEnabled and not UIS.TouchEnabled then pcall(function() UI.CmdsBox:CaptureFocus() end) end
 end
+--YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 function UI.closeCmds()
     if not UI.CmdsPanel or not UI.CmdsPanel.Visible then return end
     UI.CmdsPanel.Visible = false
@@ -24705,6 +24787,7 @@ end
 function Overlay.scanStep(budget)
     local scan = Overlay.Scanner
     if not scan.Stack then
+--[==[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]==]
         if os.clock() - scan.Done < 2 then return end
         scan.Stack, scan.PassFound, scan.PassNamed, scan.Names, scan.Skip, scan.PassLights = {}, {}, {}, {}, {}, {}
         for _, player in ipairs(Players:GetPlayers()) do
@@ -24723,7 +24806,6 @@ function Overlay.scanStep(budget)
         local top = stack[#stack]
         local child = top[1][top[2]]
         if child == nil then
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
             table.remove(stack)
         else
             -- The index moves on first, so an instance that errors is skipped next time instead of blocking the scan.
@@ -25495,10 +25577,10 @@ function Overlay.looseJoint(joint)
     local readable, p0, p1 = pcall(Overlay.jointInfo, joint)
     return not (readable and p0 and p1)
 end
-function Overlay.ragdolled(entry)
+function Overlay.ragdolled(entry, jointsOnly)
     local hum = entry.Character:FindFirstChildOfClass("Humanoid")
-    if hum then
-        if hum.Health <= 0 then return true end
+    if hum and hum.Health <= 0 then return true end
+    if hum and not jointsOnly then
         local ok, state = pcall(function() return hum:GetState() end)
         local T = Enum.HumanoidStateType
         if ok and (state == T.Physics or state == T.Ragdoll or state == T.FallingDown or state == T.Dead) then return true end
@@ -25603,6 +25685,7 @@ function Overlay.puppetLimbs(entry)
             -- The root already lies on the real torso (see Overlay.place): the torso's own joint stays straight.
             limb.Joint.Transform = CFrame.new()
         elseif blend > 0 then
+--[[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]]
             local wanted = Overlay.limbTurn(limb)
             if wanted then limb.Joint.Transform = blend >= 1 and wanted or limb.Joint.Transform:Lerp(wanted, blend) end
         end
@@ -25688,7 +25771,6 @@ function Overlay.fade(entry, camera)
     local head = entry.RealHead or entry.Character:FindFirstChild("Head")
     local inside = false
     -- First person: the camera at (or just in front of) your head, or at the drawn avatar's head, which a puppet or a
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     -- taller avatar holds elsewhere. Games with their own first-person camera put it a little in front of the face, and
     -- the drawn avatar's long hair then covered the whole screen.
     if camera then
@@ -26028,6 +26110,7 @@ function Overlay.pairJoints(entry, model, target, found, realRoot)
                 if a and b then
                     local toOwn = (c0 - c0.Position):Inverse()
                     local realJoint = realJoints[p0.Name .. "|" .. p1.Name]
+--[==[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]==]
                     local shift
                     if realJoint then
                         local okReal, _, _, realC0 = pcall(Overlay.jointInfo, realJoint)
@@ -26082,6 +26165,16 @@ function Overlay.linkMode(entry, target, found, root, realRoot)
         -- the overlay joint's own axes. Games build joints with different C0/C1 axes, so copying Transform as is
         -- would twist the limbs.
         entry.Joints, entry.Links = rows, {}
+        -- While the body is loose the drawn root lies on the real torso (see Overlay.place): the root joint's row, and
+        -- where the drawn root sits from its own torso.
+        entry.RootRow, entry.TorsoShift, entry.Limbs = nil, nil, nil
+        for _, row in ipairs(rows) do
+            if row[3] == realRoot then
+                local ok, _, _, c0, c1 = pcall(Overlay.jointInfo, row[1])
+                if ok and c0 and c1 then entry.RootRow, entry.TorsoShift = row, c1 * c0:Inverse() end
+                break
+            end
+        end
         return
     end
     if entry.Local and entry.Mode ~= "parts" then
@@ -26145,7 +26238,6 @@ end
 function Overlay.forget(model)
     local character = lp.Character
     local entry = character and Overlay.Active[character]
--- v=YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     if not entry or not entry.Local or model == character then return end
     if entry.Kept then entry.Kept[model] = nil end
     local items = {}
@@ -26458,13 +26550,19 @@ function Overlay.place(entry, parts, frames)
         local realRoot = entry.RealRoot
         -- A loose body's root can stay behind (or be taken away) while the torso falls: the puppet lies on the torso.
         local anchor = entry.Mode == "puppet" and entry.Loose and entry.Anchor
-        if anchor and anchor.Parent then parts[#parts + 1] = entry.Root; frames[#frames + 1] = anchor.CFrame * entry.AnchorShift * entry.Lift
+        -- Joints mode: the game anchors the root where the body was knocked out (Da Hood) and the torso falls, slides
+        -- down a ramp and lies on the ground. The drawn torso is put on the real torso itself, without the standing
+        -- lift, so it neither stays behind nor floats above the body.
+        local torso = entry.Mode == "joints" and entry.Loose and entry.RootRow and entry.RootRow[4]
+        if torso and torso.Parent and entry.TorsoShift then parts[#parts + 1] = entry.Root; frames[#frames + 1] = torso.CFrame * entry.TorsoShift
+        elseif anchor and anchor.Parent then parts[#parts + 1] = entry.Root; frames[#frames + 1] = anchor.CFrame * entry.AnchorShift * entry.Lift
         elseif realRoot and realRoot.Parent then parts[#parts + 1] = entry.Root; frames[#frames + 1] = realRoot.CFrame * entry.Lift
         else stale = true end
         -- The joints are posed after the animation step (see Overlay.poseJoints).
         if entry.JointsStale then entry.JointsStale = nil; stale = true end
     else
         for _, link in ipairs(entry.Links) do
+--[[YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4]]
             if link[2].Parent then parts[#parts + 1] = link[1]; frames[#frames + 1] = link[3] and link[2].CFrame * link[3] or link[2].CFrame
             else stale = true end
         end
@@ -26480,11 +26578,16 @@ function Overlay.poseJoints(entry)
     for _, row in ipairs(entry.Joints) do
         local a, b = row[3], row[4]
         if a.Parent and b.Parent then
-            local relative = a.CFrame:ToObjectSpace(b.CFrame)
-            local turn = row[5] * (relative - relative.Position) * row[6]
-            local real = row[2]
-            if row[7] and real and real.Parent then turn = CFrame.new(row[7] * real.Transform.Position) * turn end
-            row[1].Transform = turn
+            if entry.Loose and row == entry.RootRow then
+                -- The drawn root already lies on the real torso (see Overlay.place).
+                row[1].Transform = CFrame.new()
+            else
+                local relative = a.CFrame:ToObjectSpace(b.CFrame)
+                local turn = row[5] * (relative - relative.Position) * row[6]
+                local real = row[2]
+                if row[7] and real and real.Parent then turn = CFrame.new(row[7] * real.Transform.Position) * turn end
+                row[1].Transform = turn
+            end
         else entry.JointsStale = true end
     end
 end
@@ -26606,7 +26709,12 @@ function Overlay.start()
                     local readable, loose = pcall(Overlay.ragdolled, entry)
                     entry.Loose = (readable and loose) or nil
                     pcall(Overlay.puppetStep, entry); pcall(Overlay.puppetLimbs, entry)
-                end
+                elseif entry.Mode == "joints" then
+                    -- Only a body whose joints were really let loose: a game can keep the Humanoid in Physics while it
+                    -- moves an intact body itself.
+                    local readable, loose = pcall(Overlay.ragdolled, entry, true)
+                    entry.Loose = (readable and loose) or nil
+                else entry.Loose = nil end
                 if entry.Mood and frame % 15 == 0 then pcall(Overlay.playMood, entry) end
                 -- Your own overlay fades with your character (zooming in, first person; see CAMERA FADE); one drawn
                 -- over someone else follows the game hiding that body (see DRAWN OVER SOMEONE ELSE).
@@ -26818,7 +26926,6 @@ function Overlay.armModels()
     local camera = workspace.CurrentCamera
     local char = lp.Character
     local entry = char and Overlay.Active[char]
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
     local list = {}
     for _, hum in ipairs(camera and camera:GetDescendants() or {}) do
         local model = hum:IsA("Humanoid") and hum.Parent
@@ -27406,12 +27513,12 @@ function Mirror.eligible(model, skipJoined)
         if cursor:IsA("Model") and Players:GetPlayerFromCharacter(cursor) then return nil end
         cursor = cursor.Parent
     end
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     if not F.getTrueRigType(model) then return nil end
     if not skipJoined and Mirror.joined(model) then return nil end
     if Overlay.visualOnly() and char then
         -- "near": it may leave later (a stage copy made where you stand), so it is looked at again. Only a copy the
         -- overlay hides (it shows at least three body parts where you stand, see Overlay.bodies) is the overlay's: one
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
         -- showing less, such as the arms Evade shows in first person while you run, is dressed as a stand-in, and again
         -- whenever your avatar changes. Left to the overlay, it kept your own arms, or the first avatar it was dressed
         -- in while it stood elsewhere.
@@ -27735,7 +27842,6 @@ function Mirror.fadeRestore(model, fade)
     if count == 0 then body = 0 end
     for part, value in pairs(fade.Game) do
         if (fade.Own[part] or 0) >= 0.99 then value = math.max(value, body) end
---: YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         if part.Parent == model and math.abs(part.Transparency - value) > 1e-4 then pcall(function() part.Transparency = value end) end
     end
 end
@@ -28104,6 +28210,7 @@ function Thumbs.profilePicture(label)
                 if info and info.User == lp.UserId then return end
                 local size = item.AbsoluteSize
                 local web = image:find("^https?://") ~= nil or image:find("rbxcdn", 1, true) ~= nil
+-- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
                 if not info and web and size.X >= 40 and math.abs(size.X - size.Y) <= size.X * 0.2 and size.X * size.Y > area then best, area = item, size.X * size.Y end
             end
         end
@@ -28248,6 +28355,7 @@ function Thumbs.hookCoreButton(button)
     Thumbs.CoreButtons[button] = true
     RegisterConnection(button.Activated:Connect(function()
         if not App.alive() then return end
+---- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
         local ok, who = pcall(Thumbs.coreCardUser, button)
         if not ok or not who then return end
         local mine = who == lp.UserId
@@ -28429,7 +28537,6 @@ function Thumbs.view(label, model, kind, round)
     view.ZIndex = label.ZIndex; view.Ambient = Color3.fromRGB(195, 186, 213); view.LightColor = Color3.fromRGB(255, 244, 233); view.LightDirection = Vector3.new(-1, -1, -1)
     local clone = model:Clone(); clone.Parent = UI.pictureWorld(view)
     local focus, height, width, depth = Thumbs.frame(clone, kind)
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
     local size = label.AbsoluteSize
     local aspect = size.X > 0 and size.Y > 0 and math.clamp(size.X / size.Y, 0.4, 2.5) or 1
     local fit = math.max(height, width / aspect)
@@ -28756,7 +28863,8 @@ end
 -- writes again (a list that redraws) is changed again.
 -- The badge is the sign Roblox's fonts draw for verified accounts (U+E000), so it looks like Roblox's own.
 -- ROBLOX PLUS BADGE (Settings > Name and badge): where Roblox shows its own. In the Roblox menu (the Players page's
--- list and the profile page) it follows your display name; in the leaderboard it takes the icon place in front of your
+-- list and the profile page) it follows your display name, but not on the grid's whole-body cards (see
+-- Ident.bodyCard); in the leaderboard it takes the icon place in front of your
 -- name. Not in the chat nor over your head, where Roblox shows none. It is Roblox's own icon: the word roblox-plus in
 -- Roblox's icon font (Builder Icons), as Roblox draws it. On your screen only, never shared with other script users.
 Ident.Original = setmetatable({}, {__mode = "k"})
@@ -28792,7 +28900,6 @@ function Ident.lookup(id)
     task.spawn(function()
         local ok, rows = pcall(function() return US:GetUserInfosByUserIdsAsync({id}) end)
         local row = ok and type(rows) == "table" and rows[1]
---: YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         if type(row) == "table" then
             Ident.Info[id] = {Name = tostring(row.Username or ""), Display = tostring(row.DisplayName or ""), Verified = row.HasVerifiedBadge == true}
         end
@@ -28870,6 +28977,26 @@ function Ident.inMenu(label)
     local root = Thumbs.MenuRoot
     if not (root and root.Parent and label:IsDescendantOf(root)) then return false end
     return not (Thumbs.CoreList and label:IsDescendantOf(Thumbs.CoreList))
+end
+-- Whether a label is on one of the Players page's whole-body cards (its grid view). Roblox shows the Plus badge where a
+-- player has a round picture (the list view, the profile page), not under a whole-body picture, as with the frames.
+function Ident.bodyCard(label)
+    local card = label.Parent
+    for _ = 1, 10 do
+        if not card or card:IsA("LayerCollector") then return false end
+        if card.Name:find("^VirtualizedItem") then break end
+        card = card.Parent
+    end
+    if not card or not card.Name:find("^VirtualizedItem") then return false end
+    local pictures = 0
+    for _, item in ipairs(card:GetDescendants()) do
+        if (item:IsA("ImageLabel") or item:IsA("ImageButton")) and not item.Name:find("^Lyra")
+            and (item.Name == "AvatarThumbnail" or Thumbs.Labels[item] or Thumbs.read(item.Image)) then
+            if UI.ringShape(item) then return false end
+            pictures = pictures + 1
+        end
+    end
+    return pictures > 0
 end
 -- LEADERBOARD: the row of a player around one of its labels (PlayerEntry_<id>, or your row above the list).
 function Ident.boardRow(label)
@@ -29075,7 +29202,7 @@ function Ident.apply(label, list)
     local original = (written and text == written) and (Ident.Original[label] or text) or text
     Ident.Original[label] = original
     if list == nil then list = Ident.candidates() end
-    local menu = Ident.inMenu(label)
+    local menu = Ident.inMenu(label) and not Ident.bodyCard(label)
     local new, rich
     for _, row in ipairs(list or {}) do
         -- The avatar panel's title is only followed while it shows what you wear.
@@ -29339,6 +29466,7 @@ function Pose.frames(id)
         end
         if not sequence then
             local got, value = pcall(function() return game:GetService("KeyframeSequenceProvider"):GetKeyframeSequenceAsync(id) end)
+--: YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
             if got and typeof(value) == "Instance" then sequence = value end
         end
         if not sequence then return end
@@ -29788,7 +29916,6 @@ function Overlay.othersTick()
                     local ok, model = pcall(Overlay.build, row.Snapshot.Data, rig)
                     -- The avatar's own animations (its pack, else Roblox's defaults) play on it as the player moves.
                     local set, pack
---[==[YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII]==]
                     if ok and model then
                         local decoded, desc = pcall(Codec.decode, row.Snapshot.Data)
                         local read, a, b = pcall(Overlay.animationSet, model, true, decoded and desc or nil)
@@ -29886,6 +30013,7 @@ function Sync.pushMessage(attempt, message)
         Sync.Poked = true
         pcall(App.trace, "Skin sync: poke")
     end
+-- v=YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 end
 -- The socket failed (reason for Debug): back to polling, with a catch-up beat at once, and another try later.
 -- permanent: this executor's sockets can't work (no OnMessage), so no other try this session.
@@ -30281,6 +30409,7 @@ function UI.requestCard(spec)
         BackgroundColor3 = UI.C.Raised, BorderSizePixel = 0, ZIndex = 3}, card)
     UI.round(pill, 11)
     local started, total = os.clock(), tonumber(spec.Seconds) or 90
+-- cache YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     local count
     if spec.Seconds then
         count = UI.text(pill, "", 11, UI.C.Muted, true); count.Size = UDim2.fromScale(1, 1); count.TextXAlignment = Enum.TextXAlignment.Center; count.ZIndex = 4
@@ -30322,7 +30451,6 @@ end
 function UI.receivedSkin(uid, name, data)
     local who = Sync.who(uid)
     local saved = false
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     local card
     card = UI.requestCard({UserId = uid, Tag = "SKIN RECEIVED", Tone = UI.C.Green, Title = who, Icon = "check",
         Text = "accepted your request and sent the skin they are wearing.", Chip = name,
@@ -30563,6 +30691,7 @@ end
 -- THEME DECORATIONS: Halloween and Christmas dress the window up, and every anime theme brings its cast. Some pieces
 -- sit on the window's corners and edges, half outside it, with a soft shadow on the window below them and a little
 -- parallax (they drift against the pointer and float on their own), so they seem to hang in front of it; others live
+--- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
 -- inside: falling snow, a cobweb, a string of lights along the top, the motes of an anime theme. Low effects keeps them
 -- still and drops the moving ones; reduced motion stops them. Settings > Theme decorations takes them all away.
 -- With an anime theme the floating button also shows the face of the anime's lead.
@@ -30572,7 +30701,6 @@ UI.Decor = {Items = {}}
 -- An anime theme has a Cast instead: the four pieces of the stage (see UI.Decor.Stage), in its order. Each is a
 -- picture of the theme's own Sheet (Icon), with the colour of its Aura and the Lines it says when it is tapped; an
 -- Emblem floats where a character would stand. Motes are the small shapes drifting inside the window: Shape (dot,
----- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
 -- diamond, petal or streak), Count, Size (from, to), Colors, Fall (window heights a second; negative rises), Sway,
 -- Spin (degrees a second) and Twinkle. Checker is a band of two colours along the window's top edge.
 UI.Decor.Sets = {
@@ -31212,7 +31340,7 @@ local Plugins = {Folder = Files.path("Plugins"), Running = {}, List = {}, Settin
     Official = "https://raw.githubusercontent.com/lyraEz/Avatar-Studio-Plugins/main/plugins/lyra-tools.lua",
     Docs = "https://github.com/lyraEz/Avatar-Studio-Plugins"}
 Plugins.Index = Plugins.Folder .. "/plugins.json"
-Plugins.Version = "29.3.0"
+Plugins.Version = "29.3.1"
 -- The bug log names the plugins that are on (a plugin can be the cause), with the error a plugin stopped on.
 table.insert(Logs.Sections, function()
     local on = {}
@@ -31519,7 +31647,6 @@ function Plugins.api(runtime)
     function api.set(name, value)
         if value == nil and type(name) == "string" then settings[name] = nil; Plugins.saveSoon()
         elseif Plugins.validValue(name, value) then settings[name] = value; Plugins.saveSoon() end
---- YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
     end
     function api.connect(signal, fn)
         local connection = signal:Connect(function(...) guard(fn, ...) end)
@@ -31628,6 +31755,7 @@ function Plugins.api(runtime)
         show()
         return handle
     end
+--|YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     api.slider = api.number
     -- A text box with a button. Submitted(text) runs on the button or Enter.
     function api.input(value)
@@ -32213,6 +32341,7 @@ Put it back	Colocar de volta	Volver a ponerlo	Вернуть	Kembalikan	Đặt l
 Skin saved: no morph pieces were found on your character.	Skin salva: nenhuma peça de morph foi encontrada no seu personagem.	Skin guardada: no se encontró ninguna pieza de morph en tu personaje.	Скин сохранён: на персонаже не найдено частей морфа.	Skin tersimpan: tidak ada bagian morph di karaktermu.	Đã lưu skin: không tìm thấy phần morph nào trên nhân vật của bạn.
 Skin updated: no morph pieces were found on your character.	Skin atualizada: nenhuma peça de morph foi encontrada no seu personagem.	Skin actualizada: no se encontró ninguna pieza de morph en tu personaje.	Скин обновлён: на персонаже не найдено частей морфа.	Skin diperbarui: tidak ada bagian morph di karaktermu.	Đã cập nhật skin: không tìm thấy phần morph nào trên nhân vật của bạn.
 ~^Morph pieces left out: (.+)%.$	Peças de morph que ficaram de fora: %1.	Piezas de morph que quedaron fuera: %1.	Не сохранены части морфа: %1.	Bagian morph yang tidak tersimpan: %1.	Các phần morph bị bỏ qua: %1.
+~^(%d+) of the (%d+) pieces left out are unions: their shape is kept by the game and Roblox doesn't let a script read or rebuild it, so they can't be saved in a skin%.$	%1 das %2 peças que ficaram de fora são uniões: o formato delas fica guardado no jogo e o Roblox não deixa um script ler nem recriar, então não dá para salvá-las numa skin.	%1 de las %2 piezas que quedaron fuera son uniones: su forma la guarda el juego y Roblox no deja que un script la lea ni la rehaga, así que no se pueden guardar en una skin.	%1 из %2 несохранённых частей — объединения (unions): их форма хранится в игре, и Roblox не даёт скрипту прочитать или воссоздать её, поэтому их нельзя сохранить в скине.	%1 dari %2 bagian yang tidak tersimpan adalah union: bentuknya disimpan oleh game dan Roblox tidak mengizinkan skrip membaca atau membuatnya ulang, jadi tidak bisa disimpan di skin.	%1 trong %2 phần bị bỏ qua là union: hình dạng của chúng do game giữ và Roblox không cho script đọc hay dựng lại, nên không thể lưu vào skin.
 ~^Now wearing (.+)$	Usando agora: %1	Usando ahora: %1	Сейчас надето: %1	Sekarang memakai %1	Đang mặc %1
 ~^Avatar cycle: now wearing (.+)$	Ciclo de avatares: usando %1	Ciclo de avatares: usando %1	Цикл аватаров: надето %1	Siklus avatar: sekarang memakai %1	Vòng lặp avatar: đang mặc %1
 ~^Back to (.+)$	Voltar para %1	Volver a %1	Назад: %1	Kembali ke %1	Quay lại %1
@@ -32767,6 +32896,7 @@ Putting the avatar on through the game, so everyone sees it…	Colocando o avata
 Putting your own outfit back on through the game…	Colocando sua própria roupa de volta pelo jogo…	Volviendo a ponerte tu ropa con el juego…	Возвращаю твою одежду через игру…	Memakai lagi pakaianmu sendiri lewat game…	Đang mặc lại trang phục của chính bạn qua game…
 Your own outfit is back on.	Sua própria roupa voltou.	Tu propia ropa está puesta de nuevo.	Твоя одежда снова на тебе.	Pakaianmu sendiri sudah dipakai lagi.	Trang phục của chính bạn đã được mặc lại.
 The game did not take the avatar, so it is put on for you only.	O jogo não aceitou o avatar, então ele foi colocado só para você.	El juego no aceptó el avatar, así que se puso solo para ti.	Игра не приняла аватар, поэтому он надет только для тебя.	Game tidak menerima avatar itu, jadi hanya dipakai untukmu sendiri.	Game không nhận avatar, nên nó chỉ được mặc cho riêng bạn thấy.
+This skin has a game's morph, which this game's outfit menu can't put on, so it is put on for you only.	Esta skin tem um morph de jogo, que o menu de roupas deste jogo não consegue colocar, então ela foi colocada só para você.	Esta skin tiene un morph de un juego, que el menú de ropa de este juego no puede poner, así que se puso solo para ti.	В этом скине есть морф из игры, который меню одежды этой игры не может надеть, поэтому он надет только для тебя.	Skin ini punya morph dari game, yang tidak bisa dipakaikan menu pakaian game ini, jadi hanya dipakai untukmu sendiri.	Skin này có morph của game, thứ mà menu trang phục của game này không mặc được, nên nó chỉ được mặc cho riêng bạn thấy.
 Restoring your own appearance…	Restaurando seu visual…	Restaurando tu apariencia…	Возвращаю твой образ…	Memulihkan tampilanmu…	Đang khôi phục giao diện của chính bạn…
 Your own appearance is back.	Seu visual voltou.	Tu apariencia volvió.	Твой образ вернулся.	Tampilanmu sudah kembali.	Giao diện của chính bạn đã trở lại.
 Returning to the previous appearance…	Voltando ao visual anterior…	Volviendo a la apariencia anterior…	Возвращаю прошлый образ…	Kembali ke tampilan sebelumnya…	Đang quay lại giao diện trước đó…
@@ -33514,6 +33644,16 @@ Avatar drawn as R6 or R15	Avatar desenhado como R6 ou R15	Avatar dibujado como R
 An animation that won't load no longer leaves the drawn avatar standing still, and the avatar no longer vanishes while another one goes on.	Uma animação que não carrega não deixa mais o avatar desenhado parado, e o avatar não some mais enquanto outro está sendo colocado.	Una animación que no carga ya no deja quieto al avatar dibujado, y el avatar ya no desaparece mientras se pone otro.	Анимация, которая не загружается, больше не оставляет нарисованный аватар неподвижным, и аватар больше не исчезает, пока надевается другой.	Animasi yang gagal dimuat tidak lagi membuat avatar yang digambar diam saja, dan avatar tidak lagi menghilang saat avatar lain dipasang.	Hoạt ảnh không tải được không còn khiến avatar được vẽ đứng yên, và avatar không còn biến mất khi đang mặc avatar khác.
 Skin coming apart in visual-only	Skin se desmanchando no visual-only	Skin que se deshace en solo visual	Скин разваливается в режиме «только визуально»	Skin berantakan di mode hanya visual	Skin bị rời rạc ở chế độ chỉ hiển thị
 A skin drawn with visual-only no longer comes apart (pieces out of place or missing), stands stiff in a T-pose or looks bigger than on your body, and turning visual-only on keeps the avatar's animations instead of your own.	Uma skin desenhada com o visual-only não se desmancha mais (peças fora do lugar ou sumindo), não fica dura em T-pose nem parece maior do que no seu corpo, e ativar o visual-only mantém as animações do avatar em vez das suas.	Una skin dibujada con solo visual ya no se deshace (piezas fuera de lugar o que faltan), no se queda rígida en T-pose ni se ve más grande que en tu cuerpo, y activar solo visual mantiene las animaciones del avatar en vez de las tuyas.	Скин, нарисованный в режиме «только визуально», больше не разваливается (детали не на месте или пропадают), не застывает в T-позе и не выглядит крупнее, чем на вашем теле, а при включении этого режима остаются анимации аватара, а не ваши собственные.	Skin yang digambar dengan mode hanya visual tidak lagi berantakan (bagian bergeser atau hilang), kaku dalam pose T, atau tampak lebih besar daripada di tubuhmu, dan menyalakan mode hanya visual kini mempertahankan animasi avatar, bukan animasimu sendiri.	Skin được vẽ ở chế độ chỉ hiển thị không còn bị rời rạc (mảnh lệch chỗ hoặc biến mất), đứng cứng đơ tư thế chữ T hay trông to hơn trên cơ thể bạn, và khi bật chế độ chỉ hiển thị, avatar vẫn giữ hoạt ảnh của nó thay vì hoạt ảnh của bạn.
+Plus badge on whole-body cards	Selo do Plus nos cartões de corpo inteiro	Insignia de Plus en las tarjetas de cuerpo entero	Значок Plus на карточках в полный рост	Lencana Plus di kartu seluruh tubuh	Huy hiệu Plus trên thẻ toàn thân
+The Roblox Plus badge no longer shows under your whole-body card in the Players page's grid: as on Roblox, it shows where your round picture is, in the list and on your profile page.	O selo do Roblox Plus não aparece mais embaixo do seu cartão de corpo inteiro na grade da página Jogadores: como no Roblox, ele aparece onde fica a sua foto redonda, na lista e na página do seu perfil.	La insignia de Roblox Plus ya no aparece bajo tu tarjeta de cuerpo entero en la cuadrícula de la página Jugadores: como en Roblox, aparece donde está tu foto redonda, en la lista y en tu página de perfil.	Значок Roblox Plus больше не показывается под вашей карточкой в полный рост в сетке страницы «Игроки»: как в Roblox, он стоит там, где ваше круглое изображение, — в списке и на странице профиля.	Lencana Roblox Plus tidak lagi muncul di bawah kartu seluruh tubuhmu di grid halaman Pemain: seperti di Roblox, lencana muncul di tempat gambar bulatmu, di daftar dan di halaman profilmu.	Huy hiệu Roblox Plus không còn hiện dưới thẻ toàn thân của bạn trong lưới của trang Người chơi: giống Roblox, nó hiện ở chỗ ảnh tròn của bạn, trong danh sách và trên trang hồ sơ.
+Falling with visual-only on	Cair com o visual-only ligado	Caer con visual-only activado	Падение с включённым visual-only	Jatuh dengan visual-only aktif	Ngã khi bật visual-only
+With visual-only on, a knockout or a death in games like Da Hood no longer leaves the drawn avatar where you fell or floating above the ground: it lies on your body and goes where the body goes, down a ramp included.	Com o visual-only ligado, um nocaute ou uma morte em jogos como o Da Hood não deixa mais o avatar desenhado no lugar onde você caiu nem flutuando acima do chão: ele fica deitado sobre o seu corpo e vai para onde o corpo vai, rampa abaixo também.	Con visual-only activado, un noqueo o una muerte en juegos como Da Hood ya no deja el avatar dibujado donde caíste ni flotando sobre el suelo: queda tendido sobre tu cuerpo y va adonde va el cuerpo, rampa abajo incluida.	С включённым visual-only нокаут или смерть в играх вроде Da Hood больше не оставляет нарисованный аватар там, где вы упали, и он не парит над землёй: он лежит на вашем теле и движется вместе с ним, в том числе вниз по склону.	Dengan visual-only aktif, pingsan atau mati di game seperti Da Hood tidak lagi membuat avatar yang digambar tertinggal di tempat kamu jatuh atau melayang di atas tanah: avatar berbaring di atas tubuhmu dan ikut ke mana tubuh pergi, termasuk menuruni tanjakan.	Khi bật visual-only, bị hạ gục hoặc chết trong các game như Da Hood không còn để avatar được vẽ ở lại chỗ bạn ngã hay lơ lửng trên mặt đất: nó nằm trên cơ thể bạn và đi theo cơ thể, kể cả trượt xuống dốc.
+Saving a morph while wearing a skin	Salvar um morph usando uma skin	Guardar un morph llevando una skin	Сохранение морфа в надетом скине	Menyimpan morph saat memakai skin	Lưu morph khi đang mặc skin
+Saving a skin while you wear one no longer says no morph pieces were found: the game's pieces on your body are saved again. When a morph is made of unions, the skin now says why those pieces can't be kept.	Salvar uma skin enquanto você usa outra não diz mais que nenhuma peça de morph foi encontrada: as peças do jogo no seu corpo voltam a ser salvas. Quando o morph é feito de uniões, a skin agora explica por que essas peças não podem ser guardadas.	Guardar una skin mientras llevas otra ya no dice que no se encontraron piezas de morph: las piezas del juego en tu cuerpo se guardan de nuevo. Cuando el morph está hecho de uniones, la skin ahora explica por qué esas piezas no se pueden guardar.	Сохранение скина, когда на вас уже надет скин, больше не сообщает, что части морфа не найдены: части игры на вашем теле снова сохраняются. Если морф состоит из объединений (unions), теперь объясняется, почему их нельзя сохранить.	Menyimpan skin saat kamu memakai skin lain tidak lagi bilang bagian morph tidak ditemukan: bagian dari game di tubuhmu tersimpan lagi. Jika morph dibuat dari union, sekarang dijelaskan kenapa bagian itu tidak bisa disimpan.	Lưu skin khi đang mặc một skin khác không còn báo không tìm thấy phần morph nào: các phần của game trên cơ thể bạn được lưu lại như trước. Khi morph được làm từ union, giờ sẽ giải thích vì sao các phần đó không thể lưu.
+Falling when knocked out or dead	Cair quando é nocauteado ou morre	Caer al ser noqueado o morir	Падение при нокауте или смерти	Jatuh saat pingsan atau mati	Ngã xuống khi bị hạ gục hoặc chết
+With the avatar on your character (visual-only off), a knockout or a death in games like Da Hood no longer leaves you standing still, or hanging in the air after a jump: the body falls the way the game makes it.	Com o avatar no seu personagem (visual-only desligado), um nocaute ou uma morte em jogos como Da Hood não deixa mais você parado em pé, nem suspenso no ar depois de um pulo: o corpo cai do jeito que o jogo faz.	Con el avatar en tu personaje (visual-only apagado), un noqueo o una muerte en juegos como Da Hood ya no te deja de pie y quieto, ni colgado en el aire después de un salto: el cuerpo cae como el juego lo hace.	С аватаром на персонаже (visual-only выключен) нокаут или смерть в играх вроде Da Hood больше не оставляет тебя стоять на месте или висеть в воздухе после прыжка: тело падает так, как его роняет игра.	Dengan avatar di karaktermu (visual-only mati), pingsan atau mati di game seperti Da Hood tidak lagi membuatmu tetap berdiri, atau menggantung di udara setelah melompat: tubuh jatuh seperti yang dibuat game.	Khi avatar ở trên nhân vật của bạn (tắt visual-only), bị hạ gục hay chết trong các game như Da Hood không còn khiến bạn đứng yên, hay lơ lửng trên không sau khi nhảy: cơ thể ngã xuống đúng như game làm.
+Morph skins in Catalog Avatar Creator	Skins com morph no Catalog Avatar Creator	Skins con morph en Catalog Avatar Creator	Скины с морфами в Catalog Avatar Creator	Skin morph di Catalog Avatar Creator	Skin có morph trong Catalog Avatar Creator
+A skin with a game's morph no longer comes out as a plain blocky body in Catalog Avatar Creator: the game's outfit menu can't put a morph on, so the skin goes on whole, on your screen only.	Uma skin com morph de jogo não sai mais como um corpo de blocos simples no Catalog Avatar Creator: o menu de roupas do jogo não consegue colocar um morph, então a skin é colocada inteira, só na sua tela.	Una skin con el morph de un juego ya no sale como un cuerpo de bloques simple en Catalog Avatar Creator: el menú de ropa del juego no puede poner un morph, así que la skin se pone entera, solo en tu pantalla.	Скин с морфом из игры больше не превращается в простое тело из блоков в Catalog Avatar Creator: меню одежды игры не может надеть морф, поэтому скин надевается целиком, только на твоём экране.	Skin dengan morph dari game tidak lagi jadi tubuh balok polos di Catalog Avatar Creator: menu pakaian game tidak bisa memakaikan morph, jadi skin dipakai utuh, hanya di layarmu.	Skin có morph của game không còn hiện thành thân hình khối đơn giản trong Catalog Avatar Creator: menu trang phục của game không mặc được morph, nên skin được mặc nguyên vẹn, chỉ trên màn hình của bạn.
 Knocked out with a copied avatar	Nocauteado com um avatar copiado	Noqueado con un avatar copiado	Нокаут со скопированным аватаром	Pingsan dengan avatar salinan	Bị hạ gục khi mặc avatar sao chép
 When a game knocks you out or lets your body go limp (as in Da Hood), a copied avatar now falls the way the game makes it instead of standing frozen in place.	Quando um jogo te nocauteia ou deixa seu corpo mole (como no Da Hood), um avatar copiado agora cai do jeito que o jogo faz, em vez de ficar parado em pé.	Cuando un juego te noquea o deja tu cuerpo flojo (como en Da Hood), un avatar copiado ahora cae como lo hace el juego, en vez de quedarse de pie congelado.	Когда игра отправляет вас в нокаут или делает тело безвольным (как в Da Hood), скопированный аватар теперь падает так, как задумала игра, а не стоит замерев на месте.	Saat game membuatmu pingsan atau membuat tubuhmu lemas (seperti di Da Hood), avatar salinan kini jatuh seperti yang dibuat game, bukan berdiri membeku di tempat.	Khi trò chơi hạ gục bạn hoặc làm cơ thể bạn mềm nhũn (như trong Da Hood), avatar sao chép giờ ngã xuống đúng như trò chơi tạo ra thay vì đứng đơ tại chỗ.
 Folders for saved skins	Pastas para skins salvas	Carpetas para skins guardadas	Папки для сохранённых скинов	Folder untuk skin tersimpan	Thư mục cho skin đã lưu
@@ -33583,6 +33723,7 @@ local function cleanup()
     pcall(function() for model in pairs(Overlay.ArmRecords) do Overlay.undressArmModel(model) end end)
     for _,item in ipairs({UI.Gui,UI.Blur,UI.ChatCommand}) do if item then pcall(function() item:Destroy() end) end end
     if Lite.Command then pcall(function() Lite.Command:Destroy() end); Lite.Command=nil end
+---- YMLXO3K7MZSDKOBRMI4TOZTEMRSDSOJUHBRTIOBRY4
     if S.cD then pcall(function() S.cD:Destroy() end) end
     if S.customDesc then pcall(function() S.customDesc:Destroy() end) end
     if S.gameDescription then pcall(function() S.gameDescription:Destroy() end) end
@@ -33639,7 +33780,6 @@ local built,buildError=xpcall(function()
     end
     if not fromLite then
         -- Auto-load starts first: its avatar is fetched and built while the window is being made (see Auto.prefetch),
--- cache YMLXO3K7MFTGCODGGE4TAZDCHFSGEYZWGU4TGYTEII
         -- and it goes on as soon as your character is ready, without waiting for the window. The copier takes over a
         -- look a previous run left on (see App.adoptCarry) and your own look becomes the undo base before that.
         pcall(Auto.prefetch)
